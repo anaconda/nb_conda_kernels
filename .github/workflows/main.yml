@@ -11,15 +11,27 @@ on:
 defaults:
   run:
     shell: bash
+
+# No token permissions by default; each job requests what it needs.
+permissions: {}
+
 jobs:
+  # The testbed caches below hold only the conda installation the tests run
+  # against. The published package is built in the `build` job, which uses no
+  # cache, so a poisoned cache cannot reach a release. That is the reason for
+  # each cache-poisoning ignore in this file.
   testbed:
+    permissions:
+      contents: read
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
         os: [ubuntu-latest,macos-latest,windows-latest]
     steps:
     - name: Retrieve the source code
-      uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+      uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      with:
+        persist-credentials: false
     - id: conda-root
       name: Set CONDA_ROOT
       run: |
@@ -30,19 +42,19 @@ jobs:
     # have already built the testbed. Any small file will do
     - id: cache-key
       name: Retrieve cache key
-      uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4
+      uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0 # zizmor: ignore[cache-poisoning]
       with:
         path: ./LICENSE
         key: key-${{ matrix.os }}-${{ hashFiles('testbed') }}
     - id: cache
       name: Retrieve or create the conda cache
       if: steps.cache-key.outputs.cache-hit != 'true'
-      uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4
+      uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0 # zizmor: ignore[cache-poisoning]
       with:
         path: ${{ steps.conda-root.outputs.value }}
         key: testbed-${{ matrix.os }}-${{ hashFiles('testbed') }}
     - name: Install Miniconda
-      uses: conda-incubator/setup-miniconda@505e6394dae86d6a5c7fbb6e3fb8938e3e863830 # v3
+      uses: conda-incubator/setup-miniconda@505e6394dae86d6a5c7fbb6e3fb8938e3e863830 # v3.1.1
       if: steps.cache-key.outputs.cache-hit != 'true'
       with:
         auto-activate-base: true
@@ -52,12 +64,15 @@ jobs:
       # The argument tells the script we are in caching mode
       run: testbed/build.sh
   build:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
     - name: Retrieve the source code
-      uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+      uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       with:
         fetch-depth: 0
+        persist-credentials: false
     - name: Build the package
       id: build
       run: |
@@ -66,11 +81,14 @@ jobs:
         conda build conda-recipe
         mv $CONDA/conda-bld .
     - name: Upload the build artifact
-      uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4
+      uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
       with:
         name: package-${{ github.sha }}
         path: conda-bld
+        retention-days: 1
   tests:
+    permissions:
+      contents: read
     runs-on: ${{ matrix.os }}
     needs: [build,testbed]
     strategy:
@@ -80,9 +98,10 @@ jobs:
         pyver: ["3.8","3.10","3.12"]
     steps:
     - name: Retrieve the source code
-      uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+      uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       with:
         fetch-depth: 0
+        persist-credentials: false
     - id: conda-root
       name: Set CONDA_ROOT and artifact suffix
       run: |
@@ -94,12 +113,12 @@ jobs:
           echo "PACKAGE SUFFIX: $sfx"
           echo "CONDA_ROOT: $CONDA_ROOT"
     - name: Retrieve the build artfiact
-      uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4
+      uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
       with:
         name: package-${{ github.sha }}
         path: conda-bld
     - name: Retrieve the testbed
-      uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4
+      uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0 # zizmor: ignore[cache-poisoning]
       with:
         path: ${{ steps.conda-root.outputs.value }}
         key: testbed-${{ matrix.os }}-${{ hashFiles('testbed') }}
@@ -119,16 +138,19 @@ jobs:
         # Because Windows refuses to preserve the error code
         if grep -E '^(FAILED|ERROR) ' build.log; then exit -1; fi
   upload:
+    permissions:
+      contents: read
     needs: tests
     runs-on: ubuntu-latest
     if: github.event_name == 'push'
     steps:
     - name: Retrieve the source code
-      uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+      uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       with:
         fetch-depth: 0
+        persist-credentials: false
     - name: Retrieve the artfiact
-      uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4
+      uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
       with:
         name: package-${{ github.sha }}
         path: conda-bld
@@ -140,7 +162,3 @@ jobs:
         conda install -y anaconda-client
         git describe --exact-match --tags HEAD || export LABEL="--label dev"
         anaconda --verbose --token $ANACONDA_TOKEN upload --user jupycon $LABEL conda-bld/*/*.tar.bz2 --force
-    - name: Clean up older artifacts
-      uses: glassechidna/artifact-cleaner@master
-      with:
-        minimumAge: 86400
