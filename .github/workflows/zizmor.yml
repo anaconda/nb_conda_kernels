@@ -1,0 +1,36 @@
+name: zizmor
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+
+concurrency:
+  # Concurrency group that uses the workflow name and PR number if available
+  # or commit SHA as a fallback. Repeated pushes to a PR will cancel all
+  # previous runs, while multiple merges to master will not cancel.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+# No token permissions by default; each job requests what it needs.
+permissions: {}
+
+jobs:
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+    - name: Retrieve the source code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    # advanced-security is off so the job needs only a read-only token: it
+    # reports findings as annotations and fails, rather than uploading SARIF
+    # (which would need security-events: write).
+    - name: Run zizmor
+      uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+      with:
+        advanced-security: false
+        annotations: true
